@@ -8,9 +8,13 @@ const nextConfig: NextConfig = {
     "127.0.0.1",
     "localhost",
   ],
-  experimental: {
-    turbopackPluginRuntimeStrategy: "forceWorkerThreads",
-  },
+  ...(process.platform === "win32"
+    ? {
+        experimental: {
+          turbopackPluginRuntimeStrategy: "forceWorkerThreads",
+        },
+      }
+    : {}),
   turbopack: {
     rules: {
       "*.css": {

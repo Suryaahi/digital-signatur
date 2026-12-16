@@ -1,6 +1,7 @@
 datasource db {
-  provider = "sqlite"
-  url      = env("DATABASE_URL")
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
 }
 
 generator client {
@@ -34,6 +35,8 @@ model Document {
   audits       SignatureAudit[]
   createdAt    DateTime         @default(now())
   updatedAt    DateTime         @updatedAt
+
+  @@index([ownerId])
 }
 
 model SignatureAudit {
@@ -52,4 +55,8 @@ model SignatureAudit {
   sigWidth     Float
   sigHeight    Float
   signedAt     DateTime @default(now())
+
+  @@index([documentId])
+  @@index([signerId])
+  @@index([documentHash])
 }
