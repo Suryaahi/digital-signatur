@@ -1,4 +1,4 @@
-import { createClient } from "@supabase/supabase-js";
+import { del, get, put } from "@vercel/blob";
 import fs from "fs/promises";
 import path from "path";
 
@@ -6,27 +6,19 @@ const STORAGE_ROOT = path.resolve(process.cwd(), "storage");
 const UPLOADS_DIR = path.join(STORAGE_ROOT, "uploads");
 const SIGNED_DIR = path.join(STORAGE_ROOT, "signed");
 
-function getSupabaseStorageConfig() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
-  const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
-  const bucket = process.env.SUPABASE_STORAGE_BUCKET || "dokumen";
-
-  if (url && serviceKey) {
-    return {
-      client: createClient(url, serviceKey, {
-        auth: { persistSession: false, autoRefreshToken: false },
-      }),
-      bucket,
-    };
+function shouldUseVercelBlob(): boolean {
+  if (process.env.BLOB_READ_WRITE_TOKEN) {
+    return true;
   }
-
+  if (process.env.VERCEL_OIDC_TOKEN && process.env.BLOB_STORE_ID) {
+    return true;
+  }
   if (process.env.VERCEL) {
     throw new Error(
-      "NEXT_PUBLIC_SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY wajib diisi di Vercel."
+      "Vercel Blob belum terkonfigurasi (BLOB_READ_WRITE_TOKEN / BLOB_STORE_ID tidak ditemukan)."
     );
   }
-
-  return null;
+  return false;
 }
 
 function normalizeObjectKey(relativePath: string): string {
@@ -42,7 +34,7 @@ function resolveSafeLocalPath(relativePath: string): string {
 }
 
 export async function ensureStorageDirs(): Promise<void> {
-  if (getSupabaseStorageConfig()) return;
+  if (shouldUseVercelBlob()) return;
   await fs.mkdir(UPLOADS_DIR, { recursive: true });
   await fs.mkdir(SIGNED_DIR, { recursive: true });
 }
@@ -52,18 +44,14 @@ export async function saveOriginalPdf(
   bytes: Buffer
 ): Promise<string> {
   const objectKey = `uploads/${documentId}.pdf`;
-  const supabase = getSupabaseStorageConfig();
 
-  if (supabase) {
-    const { error } = await supabase.client.storage
-      .from(supabase.bucket)
-      .upload(objectKey, bytes, {
-        contentType: "application/pdf",
-        upsert: true,
-      });
-    if (error) {
-      throw new Error(`Supabase Storage upload gagal: ${error.message}`);
-    }
+  if (shouldUseVercelBlob()) {
+    await put(objectKey, bytes, {
+      access: "private",
+      contentType: "application/pdf",
+      addRandomSuffix: false,
+      allowOverwrite: true,
+    });
     return objectKey;
   }
 
@@ -77,18 +65,14 @@ export async function saveSignedPdf(
   bytes: Uint8Array
 ): Promise<string> {
   const objectKey = `signed/${documentId}-signed.pdf`;
-  const supabase = getSupabaseStorageConfig();
 
-  if (supabase) {
-    const { error } = await supabase.client.storage
-      .from(supabase.bucket)
-      .upload(objectKey, Buffer.from(bytes), {
-        contentType: "application/pdf",
-        upsert: true,
-      });
-    if (error) {
-      throw new Error(`Supabase Storage signed upload gagal: ${error.message}`);
-    }
+  if (shouldUseVercelBlob()) {
+    await put(objectKey, Buffer.from(bytes), {
+      access: "private",
+      contentType: "application/pdf",
+      addRandomSuffix: false,
+      allowOverwrite: true,
+    });
     return objectKey;
   }
 
@@ -99,18 +83,16 @@ export async function saveSignedPdf(
 
 export async function readStorageFile(relativePath: string): Promise<Buffer> {
   const objectKey = normalizeObjectKey(relativePath);
-  const supabase = getSupabaseStorageConfig();
 
-  if (supabase) {
-    const { data, error } = await supabase.client.storage
-      .from(supabase.bucket)
-      .download(objectKey);
-    if (error || !data) {
-      throw new Error(
-        `Supabase Storage download gagal: ${error?.message ?? "File tidak ditemukan"}`
-      );
+  if (shouldUseVercelBlob()) {
+    const result = await get(objectKey, {
+      access: "private",
+      useCache: false,
+    });
+    if (!result || result.statusCode !== 200 || !result.stream) {
+      throw new Error("File PDF tidak ditemukan di Vercel Blob.");
     }
-    const arrayBuffer = await data.arrayBuffer();
+    const arrayBuffer = await new Response(result.stream).arrayBuffer();
     return Buffer.from(arrayBuffer);
   }
 
@@ -122,10 +104,13 @@ export async function deleteStorageFile(
 ): Promise<void> {
   if (!relativePath) return;
   const objectKey = normalizeObjectKey(relativePath);
-  const supabase = getSupabaseStorageConfig();
 
-  if (supabase) {
-    await supabase.client.storage.from(supabase.bucket).remove([objectKey]);
+  if (shouldUseVercelBlob()) {
+    try {
+      await del(objectKey);
+    } catch {
+      // Ignore missing blob errors on cleanup
+    }
     return;
   }
 

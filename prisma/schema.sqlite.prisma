@@ -1,0 +1,61 @@
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+model User {
+  id                  String           @id @default(cuid())
+  name                String
+  email               String           @unique
+  passwordHash        String
+  publicKey           String
+  encryptedPrivateKey String
+  createdAt           DateTime         @default(now())
+  updatedAt           DateTime         @updatedAt
+  documents           Document[]
+  signatures          SignatureAudit[]
+}
+
+model Document {
+  id           String           @id @default(cuid())
+  title        String
+  fileName     String
+  fileSize     Int
+  originalPath String
+  signedPath   String?
+  originalHash String
+  status       String           @default("DRAFT") // DRAFT | SIGNED
+  ownerId      String
+  owner        User             @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  audits       SignatureAudit[]
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+
+  @@index([ownerId])
+}
+
+model SignatureAudit {
+  id           String   @id @default(cuid())
+  documentId   String
+  document     Document @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  signerId     String
+  signer       User     @relation(fields: [signerId], references: [id], onDelete: Cascade)
+  signerName   String
+  ipAddress    String
+  documentHash String
+  signature    String
+  pageNumber   Int
+  posX         Float
+  posY         Float
+  sigWidth     Float
+  sigHeight    Float
+  signedAt     DateTime @default(now())
+
+  @@index([documentId])
+  @@index([signerId])
+  @@index([documentHash])
+}
